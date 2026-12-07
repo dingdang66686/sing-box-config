@@ -1,0 +1,386 @@
+{
+  "$schema": "https://sing-box.sagernet.org/schema.json",
+  "dns": {
+    "servers": [
+      {"tag": "lan", "type": "udp", "server": "192.168.15.1"},
+      {"tag": "et", "type": "udp", "server": "100.100.100.101", "bind_interface": "tun-et"},
+
+      {
+        "type": "https",
+        "server": "1.1.1.1",
+        "path": "/dns-query",
+        "detour": "🚀 节点选择",
+        "tag": "remote-dns"
+      },
+      {
+        "type": "https",
+        "server": "223.5.5.5",
+        "path": "/dns-query",
+        // "detour": "➡️ 直连",
+        "tag": "local-dns"
+      },
+      {
+        "type": "fakeip",
+        "tag": "fake-ip-dns-server",
+        "inet4_range": "198.18.0.0/15",
+        "inet6_range": "fc00::/18"
+        // IPv6 fake-ip 要真的走代理，fakeip 服务器的 tag 必须等于 momo 的 uci 项
+        //   momo.core.fake_ip_dns_server_tag (默认 fake-ip-dns-server)，
+        // 因为 momo 是按这个 tag 去 dns.servers 里取 inet4_range/inet6_range 的:
+        // momo 的 hijack.ut 生成的是
+        //   ip6 daddr @reserved_ip6 <if fake_ip6_range> ip6 daddr != <range> counter return
+        // 缺这条 != 子句时 fc00::/18 落在 reserved_ip6(fc00::/7) 里被绕过 tproxy -> 黑洞。
+      }
+    ],
+    "rules": [
+      {"domain_suffix": ".lan", "server": "lan"},
+      {"domain_suffix": ".et.net", "server": "et"},
+
+      // 广告拦截（在分流之前执行，直接返回 NOERROR）
+      {
+        "rule_set": "geosite-category-ads-all",
+        "action": "predefined",
+        "rcode": "NOERROR"
+      },
+      {
+        "domain_suffix": [
+          "trace.qq.com",
+          "beacon.qq.com",
+          "report.qq.com",
+          "pingtas.qq.com",
+          "pingtcss.qq.com",
+          "stats.g.qq.com",
+          "isdspeed.qq.com",
+          "tp.linksgo.qq.com",
+          "webpush.wx.qq.com",
+          "mi.gdt.qq.com",
+          "t.gdt.qq.com",
+          "e.qq.com",
+          "l.qq.com",
+          "btrace.qq.com",
+          "gdt.qq.com",
+          "pgdt.gtimg.cn",
+          "adsmind.gdtimg.com"
+        ],
+        "action": "predefined",
+        "rcode": "NOERROR"
+      },
+
+      {
+        "clash_mode": "global",
+        "server": "fake-ip-dns-server"
+      },
+      {
+        "clash_mode": "direct",
+        "server": "local-dns"
+      },
+
+      // 自定义 FakeIP 排除（优先于一切规则，保证直连特例不被抢走）
+      // Steam 通过 lancache.steamcontent.com 探测内网内容缓存(Lancache)。
+      // 走 fake-ip 时该域名会被答成 fc00::f0(fc00::/18 私有段)，Steam 误判为存在
+      // 局域网缓存，把 depot 下载全部指向它 -> 下载速率恒为 0。因此从 fake-ip 排除。
+      {
+        "domain": [
+          "lancache.steamcontent.com",
+          "dl.google.com",
+          "dl.l.google.com",
+          "dcg.microsoft.com",
+          "captive.apple.com",
+          "connectivitycheck.gstatic.com",
+          "api.cloudflare.com"
+        ],
+        "domain_suffix": [
+          "steamserver.net",
+          ".argotunnel.com",
+          "jsdelivr.net"
+        ],
+        "server": "local-dns"
+      },
+      // 通用 FakeIP 排除与内网域名
+      {
+        "rule_set": [
+          "fakeip-filter",
+          "geosite-private"
+        ],
+        "server": "local-dns"
+      },
+      // 微软域名统一走 FakeIP（避免 geosite-cn 里的 microsoft@cn 返回海外裸 IPv6 导致无 IPv6 节点 TLS 握手失败；
+      // 具体直连/代理分流仍由 route.rules 的 geosite-microsoft@cn -> 直连 控制）
+      {
+        "rule_set": "geosite-microsoft",
+        "query_type": [
+          "A",
+          "AAAA"
+        ],
+        "server": "fake-ip-dns-server"
+      },
+      // 国内直连域名
+      {
+        "rule_set": [
+          "geosite-games@cn",
+          "geosite-cn"
+        ],
+        "server": "local-dns"
+      },
+      {
+        "query_type": [
+          "A",
+          "AAAA"
+        ],
+        "server": "fake-ip-dns-server"
+      }
+    ],
+    "final": "remote-dns"
+  },
+  "outbounds": [
+    { "tag": "🚀 节点选择", "type": "selector", "outbounds": ["🌍 全部地区", "➡️ 直连", "🍨 香港", "🇨🇳 台湾", "🥘 新加坡", "🍣 日本", "🍔 美国", "🇰🇷 韩国", "🇪🇺 欧洲"] },
+    { "tag": "📹 YouTube", "type": "selector", "outbounds": ["🚀 节点选择", "🌍 全部地区", "➡️ 直连", "🍨 香港", "🇨🇳 台湾", "🥘 新加坡", "🍣 日本", "🍔 美国", "🇰🇷 韩国", "🇪🇺 欧洲"] },
+    { "tag": "🤖 OpenAI", "type": "selector", "outbounds": ["🚀 节点选择", "🌍 全部地区", "➡️ 直连", "🍨 香港", "🇨🇳 台湾", "🥘 新加坡", "🍣 日本", "🍔 美国", "🇰🇷 韩国", "🇪🇺 欧洲"] },
+    { "tag": "🍀 Google", "type": "selector", "outbounds": ["🚀 节点选择", "🌍 全部地区", "➡️ 直连", "🍨 香港", "🇨🇳 台湾", "🥘 新加坡", "🍣 日本", "🍔 美国", "🇰🇷 韩国", "🇪🇺 欧洲"] },
+    { "tag": "👨‍💻 Github", "type": "selector", "outbounds": ["🚀 节点选择", "🌍 全部地区", "➡️ 直连", "🍨 香港", "🇨🇳 台湾", "🥘 新加坡", "🍣 日本", "🍔 美国", "🇰🇷 韩国", "🇪🇺 欧洲"] },
+    { "tag": "🪟 Microsoft", "type": "selector", "outbounds": ["🚀 节点选择", "🌍 全部地区", "➡️ 直连", "🍨 香港", "🇨🇳 台湾", "🥘 新加坡", "🍣 日本", "🍔 美国", "🇰🇷 韩国", "🇪🇺 欧洲"] },
+    { "tag": "🐬 OneDrive", "type": "selector", "outbounds": ["🚀 节点选择", "🌍 全部地区", "➡️ 直连", "🍨 香港", "🇨🇳 台湾", "🥘 新加坡", "🍣 日本", "🍔 美国", "🇰🇷 韩国", "🇪🇺 欧洲"] },
+    { "tag": "🎵 TikTok", "type": "selector", "outbounds": ["🚀 节点选择", "🌍 全部地区", "➡️ 直连", "🍨 香港", "🇨🇳 台湾", "🥘 新加坡", "🍣 日本", "🍔 美国", "🇰🇷 韩国", "🇪🇺 欧洲"] },
+    { "tag": "🎥 Netflix", "type": "selector", "outbounds": ["🚀 节点选择", "🌍 全部地区", "➡️ 直连", "🍨 香港", "🇨🇳 台湾", "🥘 新加坡", "🍣 日本", "🍔 美国", "🇰🇷 韩国", "🇪🇺 欧洲"] },
+    { "tag": "🎥 Disney+", "type": "selector", "outbounds": ["🚀 节点选择", "🌍 全部地区", "➡️ 直连", "🍨 香港", "🇨🇳 台湾", "🥘 新加坡", "🍣 日本", "🍔 美国", "🇰🇷 韩国", "🇪🇺 欧洲"] },
+    { "tag": "🍄 Game", "type": "selector", "outbounds": ["🚀 节点选择", "🌍 全部地区", "➡️ 直连", "🍨 香港", "🇨🇳 台湾", "🥘 新加坡", "🍣 日本", "🍔 美国", "🇰🇷 韩国", "🇪🇺 欧洲"] },
+    { "tag": "🍄 Game[CN]", "type": "selector", "outbounds": ["➡️ 直连", "🚀 节点选择", "🌍 全部地区", "🍨 香港", "🇨🇳 台湾", "🥘 新加坡", "🍣 日本", "🍔 美国", "🇰🇷 韩国", "🇪🇺 欧洲"] },
+    { "tag": "📲 Telegram", "type": "selector", "outbounds": ["🚀 节点选择", "🌍 全部地区", "➡️ 直连", "🍨 香港", "🇨🇳 台湾", "🥘 新加坡", "🍣 日本", "🍔 美国", "🇰🇷 韩国", "🇪🇺 欧洲"] },
+    { "tag": "🍏 Apple", "type": "selector", "outbounds": ["🚀 节点选择", "🌍 全部地区", "➡️ 直连", "🍨 香港", "🇨🇳 台湾", "🥘 新加坡", "🍣 日本", "🍔 美国", "🇰🇷 韩国", "🇪🇺 欧洲"] },
+    { "tag": "⏱️ Speedtest", "type": "selector", "outbounds": ["🚀 节点选择", "🌍 全部地区", "➡️ 直连", "🍨 香港", "🇨🇳 台湾", "🥘 新加坡", "🍣 日本", "🍔 美国", "🇰🇷 韩国", "🇪🇺 欧洲"] },
+    { "tag": "🕸️ 兜底策略", "type": "selector", "outbounds": ["🚀 节点选择", "🌍 全部地区", "➡️ 直连", "🍨 香港", "🇨🇳 台湾", "🥘 新加坡", "🍣 日本", "🍔 美国", "🇰🇷 韩国", "🇪🇺 欧洲"] },
+    { "tag": "🌍 全部地区", "type": "selector", "outbounds": ["🍖 自动选择", "{all}"]},
+
+    // --- 香港 ---
+    { "tag": "🔯 香港自动", "type": "urltest", "outbounds": ["{all}"], "filter": [{ "action": "include", "keywords": ["🇭🇰|HK|hk|香港|港|HongKong|Hong Kong"] }, { "action": "exclude", "keywords": ["流量|时间|重置|到期|官网|频道"] }], "url": "http://www.gstatic.com/generate_204", "interval": "10m", "tolerance": 50 },
+    { "tag": "🍨 香港", "type": "selector", "outbounds": ["🔯 香港自动", "{all}"], "filter": [{ "action": "include", "keywords": ["🇭🇰|HK|hk|香港|港|HongKong|Hong Kong"] }, { "action": "exclude", "keywords": ["流量|时间|重置|到期|官网|频道"] }] },
+
+    // --- 台湾 ---
+    { "tag": "🔯 台湾自动", "type": "urltest", "outbounds": ["{all}"], "filter": [{ "action": "include", "keywords": ["🇹🇼|TW|tw|台湾|台|TaiWan|Taiwan"] }, { "action": "exclude", "keywords": ["流量|时间|重置|到期"] }], "url": "http://www.gstatic.com/generate_204", "interval": "10m", "tolerance": 50 },
+    { "tag": "🇨🇳 台湾", "type": "selector", "outbounds": ["🔯 台湾自动", "{all}"], "filter": [{ "action": "include", "keywords": ["🇹🇼|TW|tw|台湾|台|TaiWan|Taiwan"] }, { "action": "exclude", "keywords": ["流量|时间|重置|到期"] }] },
+
+    // --- 新加坡 ---
+    { "tag": "🔯 新加坡自动", "type": "urltest", "outbounds": ["{all}"], "filter": [{ "action": "include", "keywords": ["🇸🇬|SG|sg|新加坡|加坡|Singapore"] }, { "action": "exclude", "keywords": ["流量|时间|重置|到期"] }], "url": "http://www.gstatic.com/generate_204", "interval": "10m", "tolerance": 50 },
+    { "tag": "🥘 新加坡", "type": "selector", "outbounds": ["🔯 新加坡自动", "{all}"], "filter": [{ "action": "include", "keywords": ["🇸🇬|SG|sg|新加坡|加坡|Singapore"] }, { "action": "exclude", "keywords": ["流量|时间|重置|到期"] }] },
+
+    // --- 日本 ---
+    { "tag": "🔯 日本自动", "type": "urltest", "outbounds": ["{all}"], "filter": [{ "action": "include", "keywords": ["🇯🇵|JP|jp|日本|日|Japan"] }, { "action": "exclude", "keywords": ["流量|时间|重置|到期"] }], "url": "http://www.gstatic.com/generate_204", "interval": "10m", "tolerance": 50 },
+    { "tag": "🍣 日本", "type": "selector", "outbounds": ["🔯 日本自动", "{all}"], "filter": [{ "action": "include", "keywords": ["🇯🇵|JP|jp|日本|日|Japan"] }, { "action": "exclude", "keywords": ["流量|时间|重置|到期"] }] },
+
+    // --- 美国 ---
+    { "tag": "🔯 美国自动", "type": "urltest", "outbounds": ["{all}"], "filter": [{ "action": "include", "keywords": ["🇺🇸|US|us|美国|美|United States|America"] }, { "action": "exclude", "keywords": ["流量|时间|重置|到期"] }], "url": "http://www.gstatic.com/generate_204", "interval": "10m", "tolerance": 50 },
+    { "tag": "🍔 美国", "type": "selector", "outbounds": ["🔯 美国自动", "{all}"], "filter": [{ "action": "include", "keywords": ["🇺🇸|US|us|美国|美|United States|America"] }, { "action": "exclude", "keywords": ["流量|时间|重置|到期|港|HK"] }] },
+
+    // --- 韩国 ---
+    { "tag": "🔯 韩国自动", "type": "urltest", "outbounds": ["{all}"], "filter": [{ "action": "include", "keywords": ["🇰🇷|KR|kr|韩国|韩|Korea"] }, { "action": "exclude", "keywords": ["流量|时间|重置|到期"] }], "url": "http://www.gstatic.com/generate_204", "interval": "10m", "tolerance": 50 },
+    { "tag": "🇰🇷 韩国", "type": "selector", "outbounds": ["🔯 韩国自动", "{all}"], "filter": [{ "action": "include", "keywords": ["🇰🇷|KR|kr|韩国|韩|Korea"] }, { "action": "exclude", "keywords": ["流量|时间|重置|到期"] }] },
+
+    // --- 欧洲 (包含 荷兰、法国、意大利、英国、德国) ---
+    { "tag": "🔯 欧洲自动", "type": "urltest", "outbounds": ["{all}"], "filter": [{ "action": "include", "keywords": ["🇳🇱|🇫🇷|🇮🇹|🇬🇧|🇩🇪|Netherlands|France|Italy|United Kingdom|Deutschland"] }, { "action": "exclude", "keywords": ["流量|时间|重置|到期"] }], "url": "http://www.gstatic.com/generate_204", "interval": "10m", "tolerance": 50 },
+    { "tag": "🇪🇺 欧洲", "type": "selector", "outbounds": ["🔯 欧洲自动", "{all}"], "filter": [{ "action": "include", "keywords": ["🇳🇱|🇫🇷|🇮🇹|🇬🇧|🇩🇪|Netherlands|France|Italy|United Kingdom|Deutschland"] }, { "action": "exclude", "keywords": ["流量|时间|重置|到期"] }] },
+
+    { "tag": "🍖 自动选择", "type": "urltest", "outbounds": ["{all}"], "filter": [{ "action": "exclude", "keywords": ["网站|地址|剩余|过期|时间|有效"] }], "url": "http://www.gstatic.com/generate_204", "interval": "10m", "tolerance": 50 },
+    { "tag": "GLOBAL", "type": "selector", "outbounds": ["🚀 节点选择", "🌍 全部地区", "➡️ 直连", "🍨 香港", "🇨🇳 台湾", "🥘 新加坡", "🍣 日本", "🍔 美国", "🇰🇷 韩国", "🇪🇺 欧洲"]},
+    { "tag": "➡️ 直连", "type": "direct" },
+    { "tag": "block", "type": "block" }
+  ],
+  "route": {
+    "rules": [
+      {"inbound": "dns-in", "action": "hijack-dns"},
+      {"action": "sniff"},
+      // 阻断 QUIC (UDP 443)：机场节点普遍不支持通用 UDP，主动 reject 可让 Google Play 等客户端毫秒级回退到 TCP
+      {"network": "udp", "port": 443, "action": "reject"},
+      // {"type": "logical", "mode": "or", "rules": [{"port": 53}, {"protocol": "dns"}], "action": "hijack-dns"},
+      {"ip_is_private": true, "outbound": "➡️ 直连"},
+      {"clash_mode": "direct", "outbound": "➡️ 直连"},
+      {"clash_mode": "global", "outbound": "GLOBAL"},
+      {"rule_set": "geosite-private", "outbound": "➡️ 直连"},
+      {
+        "outbound": "block",
+        "rule_set": "geosite-category-ads-all"
+      },
+      {
+        "domain_suffix": [
+          "trace.qq.com",
+          "beacon.qq.com",
+          "report.qq.com",
+          "pingtas.qq.com",
+          "pingtcss.qq.com",
+          "stats.g.qq.com",
+          "isdspeed.qq.com",
+          "tp.linksgo.qq.com",
+          "webpush.wx.qq.com",
+          "mi.gdt.qq.com",
+          "t.gdt.qq.com",
+          "e.qq.com",
+          "l.qq.com",
+          "btrace.qq.com",
+          "gdt.qq.com",
+          "pgdt.gtimg.cn",
+          "adsmind.gdtimg.com"
+        ],
+        "outbound": "block"
+      },
+      // Google Play 下载 CDN（xn--ngstr-lra8j.com）会 302 重定向到同集群的 googlevideo.com；
+      // 两者均指向国内广州 GGC（sn-j5o*），拒绝海外代理 IP 握手且本地部分 rrN 死掉或遭 DNS 污染。
+      // 因此按集群用 domain_regex 同时匹配 xn--ngstr-lra8j.com 与 googlevideo.com 直连到集群活 IP。
+      {
+        "domain_regex": "^rr[0-9]+(---|\\.)sn-j5o76n7l\\.(xn--ngstr-lra8j\\.com|googlevideo\\.com)$",
+        "outbound": "➡️ 直连",
+        "override_address": "58.63.233.68"
+      },
+      {
+        "domain_regex": "^rr[0-9]+(---|\\.)sn-j5o76n7e\\.(xn--ngstr-lra8j\\.com|googlevideo\\.com)$",
+        "outbound": "➡️ 直连",
+        "override_address": "113.108.239.130"
+      },
+      {
+        "domain_regex": "^rr[0-9]+(---|\\.)sn-j5o7dn7e\\.(xn--ngstr-lra8j\\.com|googlevideo\\.com)$",
+        "outbound": "➡️ 直连",
+        "override_address": "113.108.239.195"
+      },
+      {
+        "domain_regex": "^rr[0-9]+(---|\\.)sn-j5o7dn7l\\.(xn--ngstr-lra8j\\.com|googlevideo\\.com)$",
+        "outbound": "➡️ 直连",
+        "override_address": "58.63.233.2"
+      },
+      {
+        "domain_suffix": ["xn--ngstr-lra8j.com"],
+        "outbound": "➡️ 直连"
+      },
+      {
+        "domain_suffix": [
+          "googleapis.cn",
+          "google.cn"
+        ],
+        "outbound": "🚀 节点选择"
+      },
+      {"domain_keyword": ["midjourney","gogemini","flywheelstaging"], "outbound": "🤖 OpenAI"},
+      {"domain_suffix": ["deepl.com", "icloudnative.io"], "outbound": "🤖 OpenAI"},
+      {"rule_set": ["geosite-chat", "geosite-discord", "geoip-aibu"], "outbound": "🤖 OpenAI"},
+      {"rule_set": "geosite-youtube", "outbound": "📹 YouTube"},
+      {"rule_set": "geosite-github", "outbound": "👨‍💻 Github"},
+      {"rule_set": "geosite-google@cn", "outbound": "➡️ 直连"},
+      {"rule_set": ["geosite-google", "geoip-google"], "outbound": "🍀 Google"},
+      {"rule_set": ["geosite-telegram", "geoip-telegram"], "outbound": "📲 Telegram"},
+      {"rule_set": "geosite-tiktok", "outbound": "🎵 TikTok"},
+      {"rule_set": ["geosite-netflix", "geoip-netflix"], "outbound": "🎥 Netflix"},
+      {"rule_set": "geosite-disney", "outbound": "🎥 Disney+"},
+      {"rule_set": "geosite-bahamut", "outbound": "🇨🇳 台湾"},
+      // Steam CM 与 SDR 联机发现/下载域：在 geosite-games 之前分流到 🍄 Game[CN]（默认直连），
+      // 这样 Steam 商店/社区/登录仍走 🍄 Game 代理不掉线，而联机与下载走直连且按本地 IP 就近分配中继。
+      {"domain_suffix": ["steamserver.net", "steamcontent.com"], "outbound": "🍄 Game[CN]"},
+      {"rule_set": ["geosite-games@cn"], "outbound": "🍄 Game[CN]"},
+      {"rule_set": ["geosite-games"], "outbound": "🍄 Game"},
+      {"rule_set": ["geosite-apple", "geoip-apple"], "outbound": "🍏 Apple"},
+      {"rule_set": "geosite-speedtest", "outbound": "⏱️ Speedtest"},
+      {"rule_set": "geosite-onedrive", "outbound": "🐬 OneDrive"},
+      {"domain_suffix": ["edge.microsoft.com"], "outbound": "🪟 Microsoft"},
+      {"rule_set": "geosite-microsoft@cn", "outbound": "➡️ 直连"},
+      {"rule_set": "geosite-microsoft", "outbound": "🪟 Microsoft"},
+      // Steam 联机（IPv6 侧）：ipv6check.steamserver.net → CNAME *.ipv6check.akadns.net → 2404:3fc0:a:100::x，
+      // 路由器会反查出域名，故会先命中下面的 geosite-geolocation-!cn 而绕到海外节点。
+      // 把 Valve 这个 IPv6 段提到此处，跟 IPv4 同样走 🍄 Game[CN]。
+      {"ip_cidr": ["2404:3fc0::/32"], "outbound": "🍄 Game[CN]"},
+      {"rule_set": "geosite-geolocation-!cn", "outbound": "🚀 节点选择"},
+      // Steam 联机：SDR 中继/CM 的 UDP 探测目标是 Valve 自有网段的裸 IP，无域名可被 geosite 命中，
+      // 会落到 final(兜底策略)绕到海外节点 → 中继延迟探测失真、NAT 打洞失败（表现为联机超时）。
+      // 故这些 Valve 网段显式走 🍄 Game[CN]（当前=直连）；店铺/社区等有域名的流量仍按上面规则走代理。
+      {"ip_cidr": ["103.10.124.0/22", "103.28.54.0/24", "146.66.152.0/21", "155.133.224.0/19", "162.254.192.0/18", "185.25.180.0/22", "205.196.6.0/24", "45.121.184.0/22"], "outbound": "🍄 Game[CN]"},
+      {"rule_set": ["geoip-cn", "geosite-cn"], "outbound": "➡️ 直连"}
+    ],
+    "rule_set": [
+      { "tag": "geosite-chat", "type": "remote", "format": "binary", "url": "https://gh-proxy.com/https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/category-ai-chat-!cn.srs", "download_detour": "➡️ 直连" },
+      { "tag": "geosite-youtube", "type": "remote", "format": "binary", "url": "https://gh-proxy.com/https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/youtube.srs", "download_detour": "➡️ 直连" },
+      { "tag": "geosite-disney", "type": "remote", "format": "binary", "url": "https://gh-proxy.com/https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/disney.srs", "download_detour": "➡️ 直连" },
+      { "tag": "geosite-bahamut", "type": "remote", "format": "binary", "url": "https://gh-proxy.com/https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/disney.srs", "download_detour": "➡️ 直连" },
+      { "tag": "geosite-adobe", "type": "remote", "format": "binary", "url": "https://gh-proxy.com/https://raw.githubusercontent.com/qljsyph/ruleset-icon/refs/heads/main/sing-box/geosite/adobe.srs", "download_detour": "➡️ 直连" },
+      { "tag": "geosite-games", "type": "remote", "format": "binary", "url": "https://gh-proxy.com/https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/category-games.srs", "download_detour": "➡️ 直连" },
+      { "tag": "geosite-games@cn", "type": "remote", "format": "binary", "url": "https://gh-proxy.com/https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/category-games@cn.srs", "download_detour": "➡️ 直连" },
+      { "tag": "geosite-speedtest", "type": "remote", "format": "binary", "url": "https://gh-proxy.com/https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/ookla-speedtest.srs", "download_detour": "➡️ 直连" },
+      { "tag": "geosite-discord", "type": "remote", "format": "binary", "url": "https://gh-proxy.com/https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/discord.srs", "download_detour": "➡️ 直连" },
+      { "tag": "geosite-google@cn", "type": "remote", "format": "binary", "url": "https://gh-proxy.com/https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/google@cn.srs", "download_detour": "➡️ 直连" },
+      { "tag": "geosite-google", "type": "remote", "format": "binary", "url": "https://gh-proxy.com/https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/google.srs", "download_detour": "➡️ 直连" },
+      { "tag": "geosite-github", "type": "remote", "format": "binary", "url": "https://gh-proxy.com/https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/github.srs", "download_detour": "➡️ 直连" },
+      { "tag": "geosite-telegram", "type": "remote", "format": "binary", "url": "https://gh-proxy.com/https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/telegram.srs", "download_detour": "➡️ 直连" },
+      { "tag": "geosite-tiktok", "type": "remote", "format": "binary", "url": "https://gh-proxy.com/https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/tiktok.srs", "download_detour": "➡️ 直连" },
+      { "tag": "geosite-netflix", "type": "remote", "format": "binary", "url": "https://gh-proxy.com/https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/netflix.srs", "download_detour": "➡️ 直连" },
+      { "tag": "geosite-apple", "type": "remote", "format": "binary", "url": "https://gh-proxy.com/https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/apple.srs", "download_detour": "➡️ 直连" },
+      { "tag": "geosite-microsoft@cn", "type": "remote", "format": "binary", "url": "https://gh-proxy.com/https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/microsoft@cn.srs", "download_detour": "➡️ 直连" },
+      { "tag": "geosite-microsoft", "type": "remote", "format": "binary", "url": "https://gh-proxy.com/https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/microsoft.srs", "download_detour": "➡️ 直连" },
+      { "tag": "geosite-onedrive", "type": "remote", "format": "binary", "url": "https://gh-proxy.com/https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/onedrive.srs", "download_detour": "➡️ 直连" },
+      { "tag": "geosite-geolocation-!cn", "type": "remote", "format": "binary", "url": "https://gh-proxy.com/https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/geolocation-!cn.srs", "download_detour": "➡️ 直连" },
+      { "tag": "geosite-cn", "type": "remote", "format": "binary", "url": "https://gh-proxy.com/https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/cn.srs", "download_detour": "➡️ 直连" },
+      { "tag": "geosite-private", "type": "remote", "format": "binary", "url": "https://gh-proxy.com/https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/private.srs", "download_detour": "➡️ 直连" },
+      { "tag": "fakeip-filter", "type": "remote", "format": "binary", "url": "https://gh-proxy.com/https://github.com/DustinWin/ruleset_geodata/releases/download/sing-box-ruleset-compatible/fakeip-filter.srs", "download_detour": "➡️ 直连" },
+      { "tag": "geoip-google", "type": "remote", "format": "binary", "url": "https://gh-proxy.com/https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geoip/google.srs", "download_detour": "➡️ 直连" },
+      { "tag": "geoip-telegram", "type": "remote", "format": "binary", "url": "https://gh-proxy.com/https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geoip/telegram.srs", "download_detour": "➡️ 直连" },
+      { "tag": "geoip-netflix", "type": "remote", "format": "binary", "url": "https://gh-proxy.com/https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geoip/netflix.srs", "download_detour": "➡️ 直连" },
+      { "tag": "geoip-aibu", "type": "remote", "format": "binary", "url": "https://gh-proxy.com/https://raw.githubusercontent.com/Loyalsoldier/geoip/refs/heads/release/srs/ai.srs", "download_detour": "➡️ 直连" },
+      { "tag": "geoip-apple", "type": "remote", "format": "binary", "url": "https://gh-proxy.com/https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo-lite/geoip/apple.srs", "download_detour": "➡️ 直连" },
+      { "tag": "geoip-cn", "type": "remote", "format": "binary", "url": "https://gh-proxy.com/https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geoip/cn.srs", "download_detour": "➡️ 直连" },
+      { "tag": "geoip-private", "type": "remote", "format": "binary", "url": "https://gh-proxy.com/https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geoip/private.srs", "download_detour": "➡️ 直连" },
+      {
+        "format": "binary",
+        "tag": "geosite-category-ads-all",
+        "type": "remote",
+        "url": "https://cdn.jsdelivr.net/gh/SagerNet/sing-geosite@rule-set/geosite-category-ads-all.srs",
+        "download_detour": "➡️ 直连"
+      }
+    ],
+    "final": "🕸️ 兜底策略",
+    "auto_detect_interface": true,
+    "default_mark": 666,
+    "default_domain_resolver": {"server": "local-dns"}
+  },
+  "inbounds": [
+    {
+      "type": "tproxy",
+      "tag": "tproxy-in",
+      "listen": "::",
+      "listen_port": 7893,
+      "routing_mark": 666
+    },
+    {
+      "type": "direct",
+      "tag": "dns-in",
+      "listen": "::",
+      "listen_port": 1053,
+      "reuse_addr": true,
+      "routing_mark": 666
+    }
+  ],
+  "services": [
+    {
+      "type": "api",
+      "listen": "0.0.0.0",
+      "listen_port": 9090,
+      "secret": "",
+      "dashboard": {
+        "enabled": true
+      },
+      "access_control_allow_private_network": true
+    }
+  ],
+  "experimental": {
+    "cache_file": {
+      "enabled": true,
+      "path": "/etc/sing-box/cache.db",
+      "store_fakeip": true
+    },
+//    "clash_api": {
+//      "external_controller": "[::]:9090",
+//      "external_ui": "/etc/sing-box/ui",
+//      "external_ui_download_url": "https://ghfast.top/https://github.com/Zephyruso/zashboard/archive/refs/heads/gh-pages.zip",
+//      "external_ui_download_detour": "➡️ 直连",
+//      "secret": "",
+//      "default_mode": "rule"
+//    }
+  },
+  "log": {
+    "disabled": false,
+    "level": "info",
+    "timestamp": true
+  }
+}
+
